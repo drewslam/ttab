@@ -1,5 +1,5 @@
 // song.rs
-// Song, MAX_TRACKS, TrackLimitError
+// Song, MAX_TRACKS
 use serde::{Deserialize, Serialize};
 use crate::model::Pitch;
 use crate::model::Measure;
