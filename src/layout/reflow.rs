@@ -1,0 +1,208 @@
+// layout/reflow.rs
+// system-break / measure-packing algorithm
+
+use crate::model::{Beat, BeatEffects, Note, NoteEffects, Pitch, Song};
+
+const PADDING: usize = 1;
+const PPQN: u32 = 960;
+const BARLINE_WIDTH: usize = 1;
+
+fn beat_cell_width(value: u8) -> usize {
+    match value {
+        0..=9 => 1,
+        10..=99 => 2,
+        _ => 3,
+    }
+}
+
+fn minimum_rest_cell_width(beat: &Beat) -> usize {
+    (beat.ticks(PPQN) / PPQN).max(1) as usize
+}
+
+fn has_inline_marker(effects: &NoteEffects) -> bool {
+    effects.bend.is_some()
+        || effects.vibrato
+        || effects.slide.is_some()
+        || effects.hammer_on
+        || effects.pull_off
+        || effects.harmonic.is_some()
+        || effects.palm_mute
+        || effects.accent
+        || effects.staccato
+}
+
+/// Width in terminal columns of a single beat's display column.
+/// Independent of string count — governed purely by fret digit width.
+pub fn beat_display_width(beat: &crate::model::Beat) -> usize {
+    let has_notes = beat.notes.iter().any(Option::is_some);
+    if !has_notes {
+        return minimum_rest_cell_width(beat);
+    }
+
+    let max_digits = beat
+        .notes
+        .iter()
+        .flatten()
+        .map(|note| beat_cell_width(note.fret))
+        .max()
+        .unwrap_or_else(|| minimum_rest_cell_width(beat));
+
+    let needs_marker = beat
+        .notes
+        .iter()
+        .flatten()
+        .any(|note| has_inline_marker(&note.effects));
+
+    max_digits + usize::from(needs_marker) + PADDING
+}
+
+/// Width in terminal columns of a measure, shared across all tracks.
+pub fn measure_width(song: &Song, measure_idx: usize) -> usize {
+    song.tracks()
+        .iter()
+        .flat_map(|track| track.measures()[measure_idx].beats.iter())
+        .map(beat_display_width)
+        .max()
+        .unwrap_or(0)
+}
+
+/// Greedily packs measures left-to-right into systems until the terminal
+/// width budget is exceeded. Returns measure index ranges per system.
+pub fn pack_systems(song: &Song, terminal_width: u16) -> Vec<std::ops::Range<usize>> {
+    let mut systems = Vec::new();
+    // FINISH ME!
+    systems
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::model::test_support::*;
+    use crate::model::{
+        Beat, BeatEffects, Duration, Measure, Note, NoteEffects, Pitch, Song, TimeSig, Track,
+        TrackKind,
+    };
+
+    use super::*;
+
+    fn plain_note(fret: u8) -> Note {
+        Note {
+            fret,
+            tied: false,
+            ghost: false,
+            effects: NoteEffects::default(),
+        }
+    }
+
+    fn beat_with(notes: Vec<Option<Note>>) -> Beat {
+        Beat {
+            duration: crate::model::Duration::Quarter,
+            dotted: false,
+            tuplet: None,
+            chord: None,
+            text: None,
+            effects: BeatEffects {
+                stroke: None,
+                whammy: None,
+            },
+            notes,
+        }
+    }
+
+    #[test]
+    fn single_digit_fret_no_effects() {
+        let beat = beat_with(vec![Some(plain_note(3))]);
+        assert_eq!(beat_display_width(&beat), 2); // 1 digit + 1 padding
+    }
+
+    #[test]
+    fn double_digit_fret_forces_width() {
+        let beat = beat_with(vec![Some(plain_note(3)), Some(plain_note(12))]);
+        assert_eq!(beat_display_width(&beat), 3); // 2 digits + 1 padding
+    }
+
+    #[test]
+    fn effect_reserves_marker_column() {
+        let mut note = plain_note(3);
+        note.effects.hammer_on = true;
+        let beat = beat_with(vec![Some(note)]);
+        assert_eq!(beat_display_width(&beat), 3); // 1 digit + 1 marker + 1 padding
+    }
+
+    #[test]
+    fn empty_beat_is_rest_width_only() {
+        let beat = beat_with(vec![None, None]);
+        assert_eq!(beat_display_width(&beat), 1); // quarter rest, no padding added separately
+    }
+
+    #[test]
+    fn beat_cell_single_double() {
+        assert_eq!(beat_cell_width(0), 1);
+        assert_eq!(beat_cell_width(9), 1);
+        assert_eq!(beat_cell_width(10), 2);
+        assert_eq!(beat_cell_width(24), 2);
+    }
+
+    #[test]
+    fn measure_width_empty_measure() {
+        let song = make_test_song(2, 1);
+        assert_eq!(measure_width(&song, 0), 4);
+    }
+
+    fn single_note_measure(fret: u8, lane_count: usize) -> Measure {
+        let mut notes = vec![None; lane_count];
+        notes[0] = Some(Note {
+            fret,
+            tied: false,
+            ghost: false,
+            effects: NoteEffects::default(),
+        });
+        Measure {
+            time_sig: None,
+            tempo: None,
+            marker: None,
+            repeat_open: false,
+            repeat_close: None,
+            alt_ending: None,
+            beats: vec![Beat {
+                duration: Duration::Quarter,
+                dotted: false,
+                tuplet: None,
+                chord: None,
+                text: None,
+                effects: BeatEffects {
+                    stroke: None,
+                    whammy: None,
+                },
+                notes,
+            }],
+        }
+    }
+
+    fn fretted_track(name: &str, fret: u8) -> Track {
+        let tuning = vec![
+            Pitch(64),
+            Pitch(59),
+            Pitch(55),
+            Pitch(50),
+            Pitch(45),
+            Pitch(40),
+        ];
+        let lane_count = tuning.len();
+        Track::test_with_measures(
+            name.into(),
+            TrackKind::Fretted { tuning, capo: 0 },
+            vec![single_note_measure(fret, lane_count)],
+        )
+    }
+
+    #[test]
+    fn measure_width_takes_max_across_tracks() {
+        let mut song = make_test_song(0, 4);
+        // track 0 alone: 1 digit + 1 padding = 2
+        assert!(song.add_track(fretted_track("Lead", 3))); // 1-digit fret
+        // track 1 alone: 2 digits + 1 padding = 3
+        assert!(song.add_track(fretted_track("Bass", 12))); // 2-digit fret
+        // measure_width must reflect the wider track, not the first one
+        assert_eq!(measure_width(&song, 0), 3);
+    }
+}
