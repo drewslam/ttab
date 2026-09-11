@@ -54,4 +54,3 @@ pub struct Note {
     pub ghost: bool,
     pub effects: NoteEffects,
 }
-

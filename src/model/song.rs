@@ -1,11 +1,11 @@
 // song.rs
 // Song, MAX_TRACKS
-use serde::{Deserialize, Serialize};
-use crate::model::Pitch;
 use crate::model::Measure;
+use crate::model::Pitch;
+use crate::model::TimeSig;
 use crate::model::Track;
 use crate::model::TrackKind;
-use crate::model::TimeSig;
+use serde::{Deserialize, Serialize};
 
 pub const MAX_TRACKS: usize = 8;
 
@@ -25,7 +25,7 @@ impl Song {
         artist: String,
         album: String,
         tempo: u16,
-        time_sig: TimeSig
+        time_sig: TimeSig,
     ) -> Self {
         Self {
             title,
@@ -38,8 +38,10 @@ impl Song {
     }
 
     pub fn insert_measure(&mut self, idx: usize) {
+        let effective = self.effective_time_sig(idx);
         for track in &mut self.tracks {
-            track.insert_measure(idx, Measure::default());
+            let lane_count = track.kind.lane_count();
+            track.insert_measure(idx, Measure::rest_measure(effective, lane_count));
         }
     }
 
@@ -55,26 +57,51 @@ impl Song {
             return false;
         }
 
-        if !self.tracks.is_empty() {
-            debug_assert_eq!(track.measure_count(), self.measure_count());
+        if !self.tracks.is_empty() && track.measure_count() != self.measure_count() {
+            return false;
         }
 
         self.tracks.push(track);
         true
     }
 
-    pub fn tracks(&self) -> &[Track] { &self.tracks }
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
 
     pub fn measure_count(&self) -> usize {
         self.tracks.first().map(|t| t.measure_count()).unwrap_or(0)
     }
+
+    fn effective_time_sig(&self, idx: usize) -> TimeSig {
+        let compute_for = |track: &Track| -> TimeSig {
+            track.measures()[..idx.min(track.measure_count())]
+                .iter()
+                .rev()
+                .find_map(|m| m.time_sig)
+                .unwrap_or(self.time_sig)
+        };
+
+        let effective = self
+            .tracks
+            .first()
+            .map(compute_for)
+            .unwrap_or(self.time_sig);
+
+        debug_assert!(
+            self.tracks.iter().all(|t| compute_for(t) == effective),
+            "tracks disagree on effective time signature at measure {idx}"
+        );
+
+        effective
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod test_support {
     use super::*;
 
-    fn make_test_track(measures: usize) -> Track {
+    pub(crate) fn make_test_track(time_sig: TimeSig, measures: usize) -> Track {
         Track::new(
             "Track".into(),
             TrackKind::Fretted {
@@ -92,33 +119,31 @@ mod tests {
             24,
             100,
             measures,
+            time_sig,
         )
     }
 
-    fn make_test_song(track_count: usize, measure_count: usize) -> Song {
-        let mut song = Song::new(
-            "Test".into(),
-            "".into(),
-            "".into(),
-            120,
-            TimeSig::default(),
-        );
+    pub(crate) fn make_test_song(track_count: usize, measure_count: usize) -> Song {
+        let mut song = Song::new("Test".into(), "".into(), "".into(), 120, TimeSig::default());
 
         for _ in 0..track_count {
-            assert!(song.add_track(make_test_track(measure_count)));
+            assert!(song.add_track(make_test_track(TimeSig::default(), measure_count)));
         }
 
         song
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::*;
+    use crate::model::{MAX_TRACKS, TimeSig};
 
     #[test]
     fn insert_measure_keeps_tracks_synchronized() {
         let mut song = make_test_song(2, 1);
-
         song.insert_measure(1);
-
         assert_eq!(song.measure_count(), 2);
-
         for track in song.tracks() {
             assert_eq!(track.measure_count(), 2);
         }
@@ -127,11 +152,8 @@ mod tests {
     #[test]
     fn remove_measure_keeps_tracks_synchronized() {
         let mut song = make_test_song(3, 4);
-
         song.remove_measure(1);
-
         assert_eq!(song.measure_count(), 3);
-
         for track in song.tracks() {
             assert_eq!(track.measure_count(), 3);
         }
@@ -140,18 +162,29 @@ mod tests {
     #[test]
     fn add_track_rejects_past_max_tracks() {
         let mut song = make_test_song(MAX_TRACKS, 1);
-
-        let extra = make_test_track(1);
-
+        let extra = make_test_track(song.time_sig, 1);
         assert!(!song.add_track(extra));
         assert_eq!(song.tracks().len(), MAX_TRACKS);
+    }
+
+    #[test]
+    fn add_track_rejects_measure_count_mismatch() {
+        let mut song = make_test_song(1, 4);
+        let mismatched = make_test_track(song.time_sig, 2);
+        assert!(!song.add_track(mismatched));
+        assert_eq!(song.tracks().len(), 1);
     }
 
     #[test]
     #[should_panic(expected = "cannot remove the last measure")]
     fn cannot_remove_last_measure() {
         let mut song = make_test_song(1, 1);
-
         song.remove_measure(0);
+    }
+
+    #[test]
+    #[should_panic]
+    fn track_new_rejects_zero_measures() {
+        let _ = make_test_track(TimeSig::default(), 0);
     }
 }
