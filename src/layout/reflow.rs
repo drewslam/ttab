@@ -5,7 +5,6 @@ use crate::model::{Beat, NoteEffects, Song};
 
 const PADDING: usize = 1;
 const PPQN: u32 = 960;
-const BARLINE_WIDTH: usize = 1;
 const HORIZONTAL_MARGIN: usize = 4;
 
 fn beat_cell_width(value: u8) -> usize {
@@ -61,8 +60,13 @@ pub fn beat_display_width(beat: &crate::model::Beat) -> usize {
 pub fn measure_width(song: &Song, measure_idx: usize) -> usize {
     song.tracks()
         .iter()
-        .flat_map(|track| track.measures()[measure_idx].beats.iter())
-        .map(beat_display_width)
+        .map(|track| {
+            track.measures()[measure_idx]
+                .beats
+                .iter()
+                .map(beat_display_width)
+                .sum::<usize>()
+        })
         .max()
         .unwrap_or(0)
 }
@@ -99,9 +103,9 @@ pub fn pack_systems(song: &Song, terminal_width: u16) -> Vec<std::ops::Range<usi
 
 #[cfg(test)]
 mod tests {
-    use crate::model::test_support::*;
+    use crate::model::{test_support::*, TimeSig};
     use crate::model::{
-        Beat, BeatEffects, Duration, Measure, Note, NoteEffects, Pitch, TimeSig, Track, TrackKind,
+        Beat, BeatEffects, Duration, Measure, Note, NoteEffects, Pitch, Track, TrackKind,
     };
 
     use super::*;
@@ -115,9 +119,31 @@ mod tests {
         }
     }
 
+    fn plain_beat(fret: u8, lane_count: usize) -> Beat {
+        let mut notes = vec![None; lane_count];
+        notes[0] = Some(Note {
+            fret,
+            tied: false,
+            ghost: false,
+            effects: NoteEffects::default(),
+        });
+        Beat {
+            duration: Duration::Quarter,
+            dotted: false,
+            tuplet: None,
+            chord: None,
+            text: None,
+            effects: BeatEffects {
+                stroke: None,
+                whammy: None,
+            },
+            notes,
+        }
+    }
+
     fn beat_with(notes: Vec<Option<Note>>) -> Beat {
         Beat {
-            duration: crate::model::Duration::Quarter,
+            duration: Duration::Quarter,
             dotted: false,
             tuplet: None,
             chord: None,
@@ -282,5 +308,36 @@ mod tests {
         let systems = pack_systems(&song, 4);
 
         assert_eq!(systems, vec![0..1, 1..2, 2..3]);
+    }
+
+    #[test]
+    fn measure_width_sums_beats_within_a_measure() {
+        let tuning = vec![
+            Pitch(64),
+            Pitch(59),
+            Pitch(55),
+            Pitch(50),
+            Pitch(45),
+            Pitch(40),
+        ];
+        let beats: Vec<Beat> = (0..4).map(|_| plain_beat(3, 6)).collect(); // 4 quarter-note beats
+        let measure = Measure {
+            time_sig: None,
+            tempo: None,
+            marker: None,
+            repeat_open: false,
+            repeat_close: None,
+            alt_ending: None,
+            beats,
+        };
+        let track = Track::test_with_measures(
+            "Lead".into(),
+            TrackKind::Fretted { tuning, capo: 0 },
+            vec![measure],
+        );
+        let mut song = Song::new("Test".into(), "".into(), "".into(), 120, TimeSig::default());
+        assert!(song.add_track(track));
+
+        assert_eq!(measure_width(&song, 0), 8); // 2+2+2+2, not max(2,2,2,2) = 2
     }
 }
