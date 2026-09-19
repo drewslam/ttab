@@ -1,10 +1,8 @@
 // song.rs
 // Song, MAX_TRACKS
 use crate::model::Measure;
-use crate::model::Pitch;
 use crate::model::TimeSig;
 use crate::model::Track;
-use crate::model::TrackKind;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_TRACKS: usize = 8;
@@ -99,6 +97,8 @@ impl Song {
 
 #[cfg(test)]
 pub(crate) mod test_support {
+    use crate::model::{Pitch, TrackKind};
+
     use super::*;
 
     pub(crate) fn make_test_track(time_sig: TimeSig, measures: usize) -> Track {
