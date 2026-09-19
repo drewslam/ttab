@@ -1,11 +1,12 @@
 // layout/reflow.rs
 // system-break / measure-packing algorithm
 
-use crate::model::{Beat, BeatEffects, Note, NoteEffects, Pitch, Song};
+use crate::model::{Beat, NoteEffects, Song};
 
 const PADDING: usize = 1;
 const PPQN: u32 = 960;
 const BARLINE_WIDTH: usize = 1;
+const HORIZONTAL_MARGIN: usize = 4;
 
 fn beat_cell_width(value: u8) -> usize {
     match value {
@@ -69,8 +70,30 @@ pub fn measure_width(song: &Song, measure_idx: usize) -> usize {
 /// Greedily packs measures left-to-right into systems until the terminal
 /// width budget is exceeded. Returns measure index ranges per system.
 pub fn pack_systems(song: &Song, terminal_width: u16) -> Vec<std::ops::Range<usize>> {
+    if song.measure_count() == 0 {
+        return Vec::new();
+    }
+
     let mut systems = Vec::new();
-    // FINISH ME!
+
+    let available_width = usize::from(terminal_width).saturating_sub(HORIZONTAL_MARGIN);
+    let mut current_width = 0;
+
+    let mut start_measure: usize = 0;
+
+    for measure_idx in 0..song.measure_count() {
+        let width = measure_width(song, measure_idx);
+
+        if current_width + width > available_width && start_measure != measure_idx {
+            systems.push(start_measure..measure_idx);
+            start_measure = measure_idx;
+            current_width = 0;
+        }
+        current_width += width;
+    }
+
+    systems.push(start_measure..song.measure_count());
+
     systems
 }
 
@@ -78,8 +101,7 @@ pub fn pack_systems(song: &Song, terminal_width: u16) -> Vec<std::ops::Range<usi
 mod tests {
     use crate::model::test_support::*;
     use crate::model::{
-        Beat, BeatEffects, Duration, Measure, Note, NoteEffects, Pitch, Song, TimeSig, Track,
-        TrackKind,
+        Beat, BeatEffects, Duration, Measure, Note, NoteEffects, Pitch, TimeSig, Track, TrackKind,
     };
 
     use super::*;
@@ -204,5 +226,61 @@ mod tests {
         assert!(song.add_track(fretted_track("Bass", 12))); // 2-digit fret
         // measure_width must reflect the wider track, not the first one
         assert_eq!(measure_width(&song, 0), 3);
+    }
+
+    #[test]
+    fn pack_systems_partitions_by_width() {
+        let song = make_test_song(1, 5); // 5 measures, width 4 each
+        let systems = pack_systems(&song, 14); // available_width = 14 - 4 = 10
+
+        assert_eq!(systems, vec![0..2, 2..4, 4..5]);
+    }
+
+    #[test]
+    fn pack_systems_empty_song_returns_empty_vector() {
+        let song = make_test_song(0, 0);
+        let systems = pack_systems(&song, 16);
+
+        assert_eq!(systems, vec![]);
+    }
+
+    #[test]
+    fn pack_systems_one_measure_returns_one_range() {
+        let song = make_test_song(1, 1);
+        let systems = pack_systems(&song, 16);
+
+        assert_eq!(systems, vec![0..1]);
+    }
+
+    #[test]
+    fn pack_systems_all_measures_fit_returns_one_range() {
+        let song = make_test_song(4, 3);
+        let systems = pack_systems(&song, 16);
+
+        assert_eq!(systems, vec![0..3])
+    }
+
+    #[test]
+    fn pack_systems_exact_fit() {
+        let song = make_test_song(1, 2);
+        let systems = pack_systems(&song, 12);
+
+        assert_eq!(systems, vec![0..2]);
+    }
+
+    #[test]
+    fn pack_systems_oversized_measure_gets_own_system() {
+        let song = make_test_song(1, 3);
+        let systems = pack_systems(&song, 10);
+
+        assert_eq!(systems, vec![0..1, 1..2, 2..3]);
+    }
+
+    #[test]
+    fn pack_systems_zero_available_width() {
+        let song = make_test_song(1, 3);
+        let systems = pack_systems(&song, 4);
+
+        assert_eq!(systems, vec![0..1, 1..2, 2..3]);
     }
 }
