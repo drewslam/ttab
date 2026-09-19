@@ -5,7 +5,7 @@ use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScoreLayout {
-    pub system: Vec<System>,
+    pub systems: Vec<System>,
     pub track_heights: Vec<usize>,
     pub system_gap: usize,
 }
