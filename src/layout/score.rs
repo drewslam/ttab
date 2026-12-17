@@ -1,5 +1,5 @@
 // score.rs
-// ScoreLayout, System
+// ScoreLayout
 use crate::model::{Beat, HarmonicKind, Note, Song, Track};
 use std::ops::Range;
 
@@ -7,15 +7,17 @@ use super::reflow::{measure_width, pack_systems};
 
 const SYSTEM_GAP: usize = 1;
 
+// WrappedScoreLayout, WrappedSystem prior implementation -- Unuused in this version
+
 #[derive(Debug, Clone, PartialEq)]
-pub struct ScoreLayout {
-    pub systems: Vec<System>,
+pub struct WrappedScoreLayout {
+    pub systems: Vec<WrappedSystem>,
     pub track_heights: Vec<usize>,
     pub system_gap: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct System {
+pub struct WrappedSystem {
     pub measures: Range<usize>,
     pub measure_widths: Vec<usize>,
     pub detail_rows: Vec<bool>,
@@ -23,7 +25,7 @@ pub struct System {
     pub height: usize,
 }
 
-impl ScoreLayout {
+impl WrappedScoreLayout {
     /// Computes a full score layout for `song` at the given terminal width.
     /// Pure function of model + dimensions — never mutates `song`, never
     /// touches the terminal directly.
@@ -43,14 +45,14 @@ impl ScoreLayout {
             let detail_rows: Vec<bool> = song
                 .tracks()
                 .iter()
-                .map(|track| track_needs_detail_row(track, measures.clone()))
+                .map(|track| Self::track_needs_detail_row(track, measures.clone()))
                 .collect();
 
             let height = track_heights.iter().sum::<usize>()
                 + detail_rows.iter().filter(|&&needed| needed).count()
                 + separator_rows;
 
-            systems.push(System {
+            systems.push(WrappedSystem {
                 measures,
                 measure_widths,
                 detail_rows,
@@ -67,22 +69,23 @@ impl ScoreLayout {
             system_gap: SYSTEM_GAP,
         }
     }
-}
 
-fn track_needs_detail_row(track: &Track, measures: Range<usize>) -> bool {
-    track.measures()[measures]
-        .iter()
-        .flat_map(|m| &m.beats)
-        .any(beat_needs_detail_row)
-}
+    fn track_needs_detail_row(track: &Track, measures: Range<usize>) -> bool {
+        track.measures()[measures]
+            .iter()
+            .flat_map(|m| &m.beats)
+            .any(Self::beat_needs_detail_row)
+    }
 
-fn beat_needs_detail_row(beat: &Beat) -> bool {
-    beat.effects.whammy.is_some() || beat.notes.iter().flatten().any(has_detail_row_effect)
-}
+    fn beat_needs_detail_row(beat: &Beat) -> bool {
+        beat.effects.whammy.is_some()
+            || beat.notes.iter().flatten().any(Self::has_detail_row_effect)
+    }
 
-fn has_detail_row_effect(note: &Note) -> bool {
-    note.effects.bend.is_some()
-        || matches!(note.effects.harmonic, Some(HarmonicKind::Artificial { .. }))
+    fn has_detail_row_effect(note: &Note) -> bool {
+        note.effects.bend.is_some()
+            || matches!(note.effects.harmonic, Some(HarmonicKind::Artificial { .. }))
+    }
 }
 
 #[cfg(test)]
@@ -185,7 +188,7 @@ mod tests {
         let mut song = Song::new("Test".into(), "".into(), "".into(), 120, TimeSig::default());
         assert!(song.add_track(track));
 
-        let layout = ScoreLayout::compute(&song, 9);
+        let layout = WrappedScoreLayout::compute(&song, 9);
 
         assert_eq!(layout.systems.len(), 2);
         assert_eq!(layout.systems[0].measures, 0..2);
@@ -225,7 +228,7 @@ mod tests {
         assert!(song.add_track(track0));
         assert!(song.add_track(track1));
 
-        let layout = ScoreLayout::compute(&song, 4);
+        let layout = WrappedScoreLayout::compute(&song, 4);
 
         assert_eq!(layout.track_heights, vec![6, 4]);
         assert_eq!(layout.systems.len(), 2);
