@@ -3,9 +3,21 @@
 use crate::model::{Beat, HarmonicKind, Note, Song, Track};
 use std::ops::Range;
 
-use super::reflow::{measure_width, pack_systems};
+use super::reflow::{measure_grid, measure_width, pack_systems};
 
 const SYSTEM_GAP: usize = 1;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScoreLayout {
+    pub track_row_heights: Vec<usize>, // lanes plus one reserved detail row
+    pub track_y_offsets: Vec<usize>,   // cumulative vertical stacking, computed once
+    pub total_height: usize,
+
+    pub measure_grids: Vec<MeasureGrid>,
+    pub measure_widths: Vec<usize>,
+    pub measure_x_offsets: Vec<usize>, // cumulative, derived from final widths
+    pub total_width: usize,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OnsetColumn {
@@ -18,6 +30,47 @@ pub struct OnsetColumn {
 pub struct MeasureGrid {
     pub columns: Vec<OnsetColumn>, // sorted by tick
     pub width: usize,
+}
+
+impl ScoreLayout {
+    /// Computes the continuous score surface independently of the viewport.
+    pub fn compute(song: &Song) -> Self {
+        let mut track_row_heights = Vec::with_capacity(song.tracks().len());
+        let mut track_y_offsets = Vec::with_capacity(song.tracks().len());
+        let mut total_height = 0;
+        for (idx, track) in song.tracks().iter().enumerate() {
+            if idx > 0 {
+                total_height += 1; // separator between adjacent tracks
+            }
+            let height = track.kind.lane_count() + 1;
+            track_y_offsets.push(total_height);
+            track_row_heights.push(height);
+            total_height += height;
+        }
+
+        let count = song.measure_count();
+        let mut measure_grids = Vec::with_capacity(count);
+        let mut measure_widths = Vec::with_capacity(count);
+        let mut measure_x_offsets = Vec::with_capacity(count);
+        let mut total_width = 0;
+        for idx in 0..count {
+            let grid = measure_grid(song, idx);
+            measure_x_offsets.push(total_width);
+            measure_widths.push(grid.width);
+            total_width += grid.width;
+            measure_grids.push(grid);
+        }
+
+        Self {
+            track_row_heights,
+            track_y_offsets,
+            total_height,
+            measure_grids,
+            measure_widths,
+            measure_x_offsets,
+            total_width,
+        }
+    }
 }
 
 // WrappedScoreLayout, WrappedSystem prior implementation -- Unuused in this version
@@ -174,6 +227,90 @@ mod tests {
             alt_ending: None,
             beats: vec![beat],
         }
+    }
+
+    #[test]
+    fn empty_song_has_no_score_geometry() {
+        let song = Song::new("".into(), "".into(), "".into(), 120, TimeSig::default());
+        let layout = ScoreLayout::compute(&song);
+        assert!(layout.track_row_heights.is_empty());
+        assert!(layout.track_y_offsets.is_empty());
+        assert!(layout.measure_grids.is_empty());
+        assert!(layout.measure_widths.is_empty());
+        assert!(layout.measure_x_offsets.is_empty());
+        assert_eq!((layout.total_height, layout.total_width), (0, 0));
+    }
+
+    #[test]
+    fn single_track_reserves_one_detail_row_even_without_effects() {
+        let mut song = Song::new("".into(), "".into(), "".into(), 120, TimeSig::default());
+        assert!(song.add_track(Track::test_with_measures(
+            "Bass".into(),
+            TrackKind::Fretted {
+                tuning: vec![Pitch(43), Pitch(38), Pitch(33), Pitch(28)],
+                capo: 0,
+            },
+            vec![measure_with(plain_beat(3, 4))],
+        )));
+        let layout = ScoreLayout::compute(&song);
+        assert_eq!(layout.track_row_heights, [5]);
+        assert_eq!(layout.track_y_offsets, [0]);
+        assert_eq!(layout.total_height, 5);
+    }
+
+    #[test]
+    fn continuous_layout_stacks_tracks_and_accumulates_shared_grid_widths() {
+        let mut song = Song::new("".into(), "".into(), "".into(), 120, TimeSig::default());
+        let mut lead = measure_with(plain_beat(12, 6));
+        lead.beats.push(plain_beat(3, 6));
+        let mut drums = measure_with(plain_beat(36, 2));
+        drums.beats[0].duration = Duration::Eighth;
+        drums.beats.push(plain_beat(38, 2));
+        drums.beats[1].dotted = true;
+
+        assert!(song.add_track(Track::test_with_measures(
+            "Lead".into(),
+            TrackKind::Fretted {
+                tuning: vec![
+                    Pitch(64),
+                    Pitch(59),
+                    Pitch(55),
+                    Pitch(50),
+                    Pitch(45),
+                    Pitch(40)
+                ],
+                capo: 0,
+            },
+            vec![
+                lead,
+                measure_with(bent_beat(12, 6)),
+                measure_with(plain_beat(3, 6))
+            ],
+        )));
+        assert!(song.add_track(Track::test_with_measures(
+            "Drums".into(),
+            TrackKind::Percussion { lane_count: 2 },
+            vec![
+                drums,
+                measure_with(plain_beat(36, 2)),
+                measure_with(plain_beat(38, 2))
+            ],
+        )));
+
+        let layout = ScoreLayout::compute(&song);
+        assert_eq!(layout.track_row_heights, [7, 3]);
+        assert_eq!(layout.track_y_offsets, [0, 8]);
+        assert_eq!(layout.total_height, 11);
+        assert_eq!(layout.measure_widths, [8, 4, 3]);
+        assert_eq!(layout.measure_x_offsets, [0, 8, 12]);
+        assert_eq!(layout.total_width, 15);
+        assert_eq!(layout.measure_grids.len(), 3);
+        let positions: Vec<_> = layout.measure_grids[0]
+            .columns
+            .iter()
+            .map(|column| (column.tick, column.local_x))
+            .collect();
+        assert_eq!(positions, [(0, 0), (480, 3), (960, 6)]);
     }
 
     #[test]
