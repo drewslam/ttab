@@ -7,6 +7,19 @@ use super::reflow::{measure_width, pack_systems};
 
 const SYSTEM_GAP: usize = 1;
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct OnsetColumn {
+    pub tick: u32,      // position within the measure
+    pub local_x: usize, // offset within the measure's own width
+    pub width: usize,   // this column's width
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeasureGrid {
+    pub columns: Vec<OnsetColumn>, // sorted by tick
+    pub width: usize,
+}
+
 // WrappedScoreLayout, WrappedSystem prior implementation -- Unuused in this version
 
 #[derive(Debug, Clone, PartialEq)]
