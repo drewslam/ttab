@@ -107,17 +107,7 @@ pub(super) fn measure_grid(song: &Song, measure_idx: usize) -> MeasureGrid {
 }
 
 pub fn measure_width(song: &Song, measure_idx: usize) -> usize {
-    song.tracks()
-        .iter()
-        .map(|track| {
-            track.measures()[measure_idx]
-                .beats
-                .iter()
-                .map(beat_display_width)
-                .sum::<usize>()
-        })
-        .max()
-        .unwrap_or(0)
+    measure_grid(song, measure_idx).width
 }
 
 /// Greedily packs measures left-to-right into systems until the terminal
@@ -283,6 +273,8 @@ mod tests {
             onsets,
             BTreeMap::from([(0, 3), (960, 2), (1440, 2), (1920, 2), (2880, 2)])
         );
+        // The shared grid needs more space than either track alone.
+        assert_eq!(measure_width(&song, 0), 11);
     }
 
     #[test]
